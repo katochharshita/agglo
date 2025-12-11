@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gnome Clustering App</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Smooth transitions for SVG elements */
+        .gnome-node { transition: all 0.5s ease-in-out; }
+        .scan-line { animation: pulse 1s infinite; }
+        @keyframes pulse {
+            0%, 100% { opacity: 1; stroke-width: 1; }
+            50% { opacity: 0.5; stroke-width: 1.5; }
+        }
+        /* Custom select arrow */
+        select {
+            -webkit-appearance: none;
+            -moz-appearance: none;
+            appearance: none;
+            background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' fill='none' stroke='%2364748b' viewBox='0 0 24 24' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6 9 12 15 18 9'%3e%3c/polyline%3e%3c/svg%3e");
+            background-repeat: no-repeat;
+            background-position: right 0.5rem center;
+            background-size: 1em;
+        }
+    </style>
+</head>
+<body class="bg-slate-50 font-sans text-slate-800 flex flex-col min-h-screen p-4 md:p-8 justify-center">
+
+    <!-- Main Content --><main class="flex flex-col md:flex-row max-w-6xl mx-auto w-full gap-6 h-[600px]">
+        
+        <!-- Left: Visualization Area --><div class="flex-grow bg-white rounded-3xl shadow-2xl border border-slate-200 relative overflow-hidden h-full flex flex-col">
+            
+            <!-- Controls Container (Badge + Buttons) - Top Left --><div class="absolute top-6 left-6 z-30 flex flex-wrap items-center gap-3 pointer-events-auto">
+                
+                <!-- Status Badge --><div id="status-badge" class="bg-white/90 backdrop-blur px-3 py-2 rounded-lg shadow-sm border border-slate-200 text-xs font-bold text-slate-500 tracking-wide whitespace-nowrap">
+                    Loading...
+                </div>
+
+                <!-- Buttons Group --><div class="flex gap-2">
+                    <button id="btn-auto" class="flex items-center gap-1 px-3 py-1.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors font-medium text-xs shadow-sm">
+                        <span id="txt-auto-icon">⏯️</span> <span id="txt-auto">Auto Play</span>
+                    </button>
+                    <button id="btn-next" class="flex items-center gap-1 px-3 py-1.5 bg-white border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 transition-colors font-medium text-xs shadow-sm">
+                        <span id="txt-step">Step</span> ⏭️
+                    </button>
+                    <button id="btn-reset" class="flex items-center gap-1 px-2 py-1.5 bg-white border border-slate-300 text-slate-500 hover:bg-slate-100 rounded-lg transition-colors shadow-sm text-xs" title="Reset">
+                        🔄
+                    </button>
+                </div>
+            </div>
+
+            <!-- Language Selector - Top Right --><div class="absolute top-6 right-6 z-30">
+                <div class="relative">
+                    <select id="lang-select" class="pl-3 pr-8 py-1.5 bg-white border border-slate-200 text-slate-600 text-xs font-bold uppercase rounded-lg shadow-sm hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer transition-colors">
+                        <option value="en">English 🇺🇸</option>
+                        <option value="de">Deutsch 🇩🇪</option>
+                        <option value="pt">Português 🇧🇷</option>
+                        <option value="es">Español 🇪🇸</option>
+                    </select>
+                </div>
+            </div>
+
+            <!-- SVG Canvas --><svg id="viz-canvas" class="w-full h-full z-0" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet">
+                <defs>
+                    <pattern id="grid" width="10" height="10" patternUnits="userSpaceOnUse">
+                        <path d="M 10 0 L 0 0 0 10" fill="none" stroke="#f1f5f9" strokeWidth="0.5"/>
+                    </pattern>
+                </defs>
+                <!-- Background Grid --><rect width="100" height="100" fill="url(#grid)" />
+                
+                <!-- Dynamic Content Group --><g id="scene-layer"></g>
+            </svg>
+
+        </div>
+
+        <!-- Right: Sidebar (History / Context) --><div class="hidden md:flex w-72 flex-col gap-4 shrink-0 h-full">
+            <!-- Dynamic Info Box --><div class="bg-indigo-50 p-4 rounded-2xl border border-indigo-100 shadow-sm">
+                <h3 id="sidebar-heading" class="text-xs font-bold text-indigo-400 uppercase tracking-wider mb-2">Current Action</h3>
+                <p id="sidebar-description" class="text-sm text-indigo-900 leading-relaxed font-medium transition-all duration-300">
+                    Initializing algorithm...
+                </p>
+            </div>
+
+            <!-- Steps List --><div id="steps-container" class="flex flex-col gap-2 overflow-y-auto pr-1 pb-4 flex-grow">
+                <!-- Steps will be injected here by JS --></div>
+        </div>
+
+    </main>
+
+    <!-- Templates for Sidebar Steps (Hidden) --><template id="step-template">
+        <div class="step-item p-3 rounded-xl border transition-all duration-300 bg-white border-slate-200 text-slate-400">
+            <div class="flex items-center gap-3">
+                <div class="step-number flex-shrink-0 w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold bg-slate-100 text-slate-400">
+                    1
+                </div>
+                <div>
+                    <h3 class="step-title font-semibold text-xs text-slate-500">Title</h3>
+                </div>
+            </div>
+        </div>
+    </template>
+
+    <script>
+        // --- Data & Config ---
+        const INITIAL_GNOMES = [
+            { id: 1, x: 20, y: 20, label: "G1" },
+            { id: 2, x: 35, y: 25, label: "G2" },
+            { id: 3, x: 25, y: 40, label: "G3" },
+            { id: 4, x: 75, y: 70, label: "G4" },
+            { id: 5, x: 85, y: 80, label: "G5" },
+            { id: 6, x: 70, y: 20, label: "G6" },
+            { id: 7, x: 80, y: 15, label: "G7" },
+            { id: 8, x: 20, y: 80, label: "G8" }
+        ];
+
+        const TEAM_COLORS = [
+            '#EF4444', '#3B82F6', '#10B981', '#F59E0B', 
+            '#8B5CF6', '#EC4899', '#6366F1', '#14B8A6'
+        ];
+
+        // --- Translations ---
+        const TRANSLATIONS = {
+            en: {
+                btn_auto: "Auto Play",
+                btn_pause: "Pause",
+                btn_step: "Step",
+                sidebar_heading: "Current Action",
+                status_step: "Step",
+                
+                // Steps List
+                step1_title: "Start Individually",
+                step2_title: "Find Closest Pair",
+                step3_title: "Merge Into Group",
+                step4_title: "Repeat Process",
+                step5_title: "Complete",
+                
+                // Dynamic Actions
+                action_init: "Every gnome begins alone, not part of any team yet.",
+                action_finding: "Looking for neighbors... Found the closest pair (Distance: {dist}).",
+                action_merged: "Merging the closest pair into a team.",
+                action_complete: "Two final teams remain. The hierarchy is complete."
+            },
+            de: {
+                btn_auto: "Auto-Start",
+                btn_pause: "Pause",
+                btn_step: "Schritt",
+                sidebar_heading: "Aktuelle Aktion",
+                status_step: "Schritt",
+
+                step1_title: "Einzeln Starten",
+                step2_title: "Nächstes Paar Finden",
+                step3_title: "Zu Gruppe Verbinden",
+                step4_title: "Vorgang Wiederholen",
+                step5_title: "Abschluss",
+
+                action_init: "Jeder Gnom beginnt allein, noch kein Teil eines Teams.",
+                action_finding: "Suche Nachbarn... Nächstes Paar gefunden (Abstand: {dist}).",
+                action_merged: "Das nächste Paar wird zu einem Team verbunden.",
+                action_complete: "Zwei finale Teams bleiben übrig. Die Hierarchie ist vollständig."
+            },
+            pt: {
+                btn_auto: "Reproduzir",
+                btn_pause: "Pausa",
+                btn_step: "Passo",
+                sidebar_heading: "Ação Atual",
+                status_step: "Passo",
+
+                step1_title: "Começar Individualmente",
+                step2_title: "Par Mais Próximo",
+                step3_title: "Fundir em Grupo",
+                step4_title: "Repetir Processo",
+                step5_title: "Concluído",
+
+                action_init: "Cada gnomo começa sozinho, ainda não faz parte de nenhuma equipe.",
+                action_finding: "Procurando vizinhos... Par mais próximo encontrado (Distância: {dist}).",
+                action_merged: "Fundindo o par mais próximo em uma equipe.",
+                action_complete: "Restam duas equipes finais. A hierarquia está completa."
+            },
+            es: {
+                btn_auto: "Reproducir",
+                btn_pause: "Pausa",
+                btn_step: "Paso",
+                sidebar_heading: "Acción Actual",
+                status_step: "Paso",
+
+                step1_title: "Inicio Individual",
+                step2_title: "Par Más Cercano",
+                step3_title: "Fusionar Grupo",
+                step4_title: "Repetir Proceso",
+                step5_title: "Completado",
+
+                action_init: "Cada gnomo comienza solo, aún no forma parte de ningún equipo.",
+                action_finding: "Buscando vecinos... Par más cercano encontrado (Distancia: {dist}).",
+                action_merged: "Fusionando el par más cercano en un equipo.",
+                action_complete: "Quedan dos equipos finales. La jerarquía está completa."
+            }
+        };
+
+        // Configuration for the sidebar steps (mapped to translation keys)
+        const STEPS_CONFIG = [
+            { id: 1, titleKey: "step1_title" },
+            { id: 2, titleKey: "step2_title" },
+            { id: 3, titleKey: "step3_title" },
+            { id: 4, titleKey: "step4_title" },
+            { id: 5, titleKey: "step5_title" }
+        ];
+
+        // --- State ---
+        let history = [];
+        let stepIndex = 0;
+        let isPlaying = false;
+        let playInterval = null;
+        let currentLang = 'en';
+
+        // --- DOM Elements ---
+        const btnAuto = document.getElementById('btn-auto');
+        const txtAuto = document.getElementById('txt-auto');
+        const txtAutoIcon = document.getElementById('txt-auto-icon');
+        const btnNext = document.getElementById('btn-next');
+        const txtStep = document.getElementById('txt-step');
+        const btnReset = document.getElementById('btn-reset');
+        const sceneLayer = document.getElementById('scene-layer');
+        const statusBadge = document.getElementById('status-badge');
+        const stepsContainer = document.getElementById('steps-container');
+        const sidebarHeading = document.getElementById('sidebar-heading');
+        const sidebarDescription = document.getElementById('sidebar-description');
+        const langSelect = document.getElementById('lang-select');
+
+        // --- Helpers ---
+        const getDistance = (p1, p2) => Math.sqrt(Math.pow(p1.x - p2.x, 2) + Math.pow(p1.y - p2.y, 2));
+        
+        const getCentroid = (nodes) => {
+            const sum = nodes.reduce((acc, node) => ({ x: acc.x + node.x, y: acc.y + node.y }), { x: 0, y: 0 });
+            return { x: sum.x / nodes.length, y: sum.y / nodes.length };
+        };
+
+        // Translate function
+        function t(key, params = {}) {
+            let str = TRANSLATIONS[currentLang][key] || key;
+            Object.keys(params).forEach(param => {
+                str = str.replace(`{${param}}`, params[param]);
+            });
+            return str;
+        }
+
+        // --- Algorithm Logic (Pre-calculate all steps) ---
+        function initAlgorithm() {
+            let currentClusters = INITIAL_GNOMES.map((g, idx) => ({
+                id: `cluster-${g.id}`,
+                nodes: [g],
+                color: TEAM_COLORS[idx % TEAM_COLORS.length]
+            }));
+
+            history = [];
+
+            // Step 1: Initial State
+            history.push({
+                clusters: JSON.parse(JSON.stringify(currentClusters)),
+                actionKey: "action_init",
+                actionParams: {},
+                closestPair: null,
+                stepId: 1
+            });
+
+            // Loop until 2 clusters remain
+            while (currentClusters.length > 2) {
+                let minDistance = Infinity;
+                let closestPairIndices = [-1, -1];
+
+                // Find closest
+                for (let i = 0; i < currentClusters.length; i++) {
+                    for (let j = i + 1; j < currentClusters.length; j++) {
+                        const c1 = getCentroid(currentClusters[i].nodes);
+                        const c2 = getCentroid(currentClusters[j].nodes);
+                        const dist = getDistance(c1, c2);
+                        if (dist < minDistance) {
+                            minDistance = dist;
+                            closestPairIndices = [i, j];
+                        }
+                    }
+                }
+
+                const [idx1, idx2] = closestPairIndices;
+                const clusterA = currentClusters[idx1];
+                const clusterB = currentClusters[idx2];
+
+                // Push "Finding" state
+                history.push({
+                    clusters: JSON.parse(JSON.stringify(currentClusters)),
+                    actionKey: "action_finding",
+                    actionParams: { dist: minDistance.toFixed(1) },
+                    closestPair: { 
+                        c1: getCentroid(clusterA.nodes), 
+                        c2: getCentroid(clusterB.nodes)
+                    },
+                    stepId: 2
+                });
+
+                // Merge
+                const newColor = clusterA.nodes.length >= clusterB.nodes.length ? clusterA.color : clusterB.color;
+                const newCluster = {
+                    id: `merged-${Date.now()}-${Math.random()}`,
+                    nodes: [...clusterA.nodes, ...clusterB.nodes],
+                    color: newColor
+                };
+
+                const nextClusters = currentClusters.filter((_, idx) => idx !== idx1 && idx !== idx2);
+                nextClusters.push(newCluster);
+                currentClusters = nextClusters;
+
+                // Push "Merged" state
+                history.push({
+                    clusters: JSON.parse(JSON.stringify(currentClusters)),
+                    actionKey: "action_merged",
+                    actionParams: {},
+                    closestPair: null,
+                    stepId: 3
+                });
+            }
+
+            // Final State
+            history.push({
+                clusters: JSON.parse(JSON.stringify(currentClusters)),
+                actionKey: "action_complete",
+                actionParams: {},
+                closestPair: null,
+                stepId: 5 // Custom id for completion
+            });
+        }
+
+        // --- UI Initialization ---
+        function initUI() {
+            // Update static texts
+            txtStep.textContent = t('btn_step');
+            sidebarHeading.textContent = t('sidebar_heading');
+            
+            // Update Button State text
+            if (isPlaying) {
+                txtAuto.textContent = t('btn_pause');
+                txtAutoIcon.textContent = "⏸️";
+            } else {
+                txtAuto.textContent = t('btn_auto');
+                txtAutoIcon.textContent = "⏯️";
+            }
+
+            // Build/Rebuild sidebar steps
+            stepsContainer.innerHTML = "";
+            const template = document.getElementById('step-template');
+            STEPS_CONFIG.forEach(step => {
+                const clone = template.content.cloneNode(true);
+                const div = clone.querySelector('div');
+                div.dataset.id = step.id;
+                clone.querySelector('.step-number').textContent = step.id;
+                clone.querySelector('.step-title').textContent = t(step.titleKey);
+                stepsContainer.appendChild(clone);
+            });
+        }
+
+        // --- Rendering ---
+        function render() {
+            const state = history[stepIndex];
+            
+            // 1. Update Texts
+            sidebarDescription.textContent = t(state.actionKey, state.actionParams);
+            statusBadge.textContent = `${t('status_step')} ${stepIndex} / ${history.length - 1}`;
+            
+            // 2. Controls State
+            btnNext.disabled = stepIndex >= history.length - 1;
+            btnNext.style.opacity = btnNext.disabled ? "0.5" : "1";
+
+            // 3. Sidebar Logic (Active Step Highlighting)
+            let displayStepId = state.stepId;
+            if (stepIndex > 4 && stepIndex < history.length - 1) {
+                 displayStepId = 4;
+            }
+
+            document.querySelectorAll('.step-item').forEach(el => {
+                const id = parseInt(el.dataset.id);
+                const isActive = id === displayStepId;
+                const numberBadge = el.querySelector('.step-number');
+                const title = el.querySelector('.step-title');
+
+                if (isActive) {
+                    el.className = "step-item p-3 rounded-xl border transition-all duration-300 bg-indigo-50 border-indigo-200 shadow-sm";
+                    numberBadge.className = "step-number flex-shrink-0 w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold bg-indigo-600 text-white";
+                    title.className = "step-title font-bold text-xs text-indigo-800";
+                } else {
+                    el.className = "step-item p-3 rounded-xl border transition-all duration-300 bg-white border-slate-100 opacity-60";
+                    numberBadge.className = "step-number flex-shrink-0 w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold bg-slate-100 text-slate-400";
+                    title.className = "step-title font-semibold text-xs text-slate-400";
+                }
+            });
+
+            // 4. Draw SVG
+            sceneLayer.innerHTML = ''; // Clear current
+
+            // Draw Connections (Cluster lines)
+            state.clusters.forEach(cluster => {
+                if (cluster.nodes.length > 1) {
+                    const centroid = getCentroid(cluster.nodes);
+                    
+                    // Draw hull circle (background)
+                    const hull = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+                    hull.setAttribute("cx", centroid.x);
+                    hull.setAttribute("cy", centroid.y);
+                    hull.setAttribute("r", "14"); 
+                    hull.setAttribute("fill", cluster.color);
+                    hull.setAttribute("fill-opacity", "0.15");
+                    hull.setAttribute("stroke", cluster.color);
+                    hull.setAttribute("stroke-width", "0.5");
+                    hull.setAttribute("stroke-dasharray", "3 2");
+                    sceneLayer.appendChild(hull);
+
+                    // Draw spokes
+                    cluster.nodes.forEach(node => {
+                        const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+                        line.setAttribute("x1", centroid.x);
+                        line.setAttribute("y1", centroid.y);
+                        line.setAttribute("x2", node.x);
+                        line.setAttribute("y2", node.y);
+                        line.setAttribute("stroke", cluster.color);
+                        line.setAttribute("stroke-width", "1");
+                        line.setAttribute("opacity", "0.4");
+                        sceneLayer.appendChild(line);
+                    });
+                }
+            });
+
+            // Draw Scan Line (if finding closest)
+            if (state.closestPair) {
+                const { c1, c2 } = state.closestPair;
+                const scanLine = document.createElementNS("http://www.w3.org/2000/svg", "line");
+                scanLine.setAttribute("x1", c1.x);
+                scanLine.setAttribute("y1", c1.y);
+                scanLine.setAttribute("x2", c2.x);
+                scanLine.setAttribute("y2", c2.y);
+                scanLine.setAttribute("stroke", "#6366F1");
+                scanLine.setAttribute("stroke-width", "1"); /* Made thinner */
+                scanLine.setAttribute("stroke-dasharray", "1 2"); /* Made more dotted */
+                scanLine.setAttribute("class", "scan-line"); // adds css animation
+                sceneLayer.appendChild(scanLine);
+            }
+
+            // Draw Gnomes
+            // Flatten nodes with their current cluster color
+            const allNodes = [];
+            state.clusters.forEach(c => {
+                c.nodes.forEach(n => {
+                    allNodes.push({ ...n, color: c.color });
+                });
+            });
+
+            allNodes.forEach(gnome => {
+                const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
+                g.setAttribute("transform", `translate(${gnome.x}, ${gnome.y})`);
+                g.setAttribute("class", "gnome-node"); // css transition
+
+                // Circle
+                const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+                circle.setAttribute("r", "4");
+                circle.setAttribute("fill", "white");
+                circle.setAttribute("stroke", gnome.color);
+                circle.setAttribute("stroke-width", "2");
+                g.appendChild(circle);
+
+                // Emoji
+                const textEmoji = document.createElementNS("http://www.w3.org/2000/svg", "text");
+                textEmoji.setAttribute("y", "1.5");
+                textEmoji.setAttribute("font-size", "4.5");
+                textEmoji.setAttribute("text-anchor", "middle");
+                textEmoji.style.pointerEvents = "none";
+                textEmoji.textContent = "🧙";
+                g.appendChild(textEmoji);
+
+                // Label
+                const textLabel = document.createElementNS("http://www.w3.org/2000/svg", "text");
+                textLabel.setAttribute("y", "7");
+                textLabel.setAttribute("font-size", "3");
+                textLabel.setAttribute("font-weight", "bold");
+                textLabel.setAttribute("fill", "#64748b");
+                textLabel.setAttribute("text-anchor", "middle");
+                textLabel.textContent = gnome.label;
+                g.appendChild(textLabel);
+
+                sceneLayer.appendChild(g);
+            });
+        }
+
+        // --- Event Listeners ---
+
+        btnNext.addEventListener('click', () => {
+            if (stepIndex < history.length - 1) {
+                stepIndex++;
+                render();
+            } else {
+                stopAutoPlay();
+            }
+        });
+
+        btnReset.addEventListener('click', () => {
+            stopAutoPlay();
+            stepIndex = 0;
+            render();
+        });
+
+        btnAuto.addEventListener('click', () => {
+            if (isPlaying) {
+                stopAutoPlay();
+            } else {
+                startAutoPlay();
+            }
+        });
+
+        langSelect.addEventListener('change', (e) => {
+            currentLang = e.target.value;
+            initUI(); // Rebuild static text and sidebar
+            render(); // Re-render current state with new text
+        });
+
+        function startAutoPlay() {
+            if (stepIndex >= history.length - 1) stepIndex = 0;
+            isPlaying = true;
+            
+            // Update Button Text based on language
+            txtAuto.textContent = t('btn_pause');
+            txtAutoIcon.textContent = "⏸️";
+            btnAuto.classList.remove('bg-indigo-600', 'hover:bg-indigo-700', 'text-white');
+            btnAuto.classList.add('bg-amber-100', 'text-amber-700', 'hover:bg-amber-200');
+            
+            render(); 
+            playInterval = setInterval(() => {
+                if (stepIndex < history.length - 1) {
+                    stepIndex++;
+                    render();
+                } else {
+                    stopAutoPlay();
+                }
+            }, 2000);
+        }
+
+        function stopAutoPlay() {
+            isPlaying = false;
+            clearInterval(playInterval);
+            
+            // Update Button Text based on language
+            txtAuto.textContent = t('btn_auto');
+            txtAutoIcon.textContent = "⏯️";
+            btnAuto.classList.remove('bg-amber-100', 'text-amber-700', 'hover:bg-amber-200');
+            btnAuto.classList.add('bg-indigo-600', 'hover:bg-indigo-700', 'text-white');
+        }
+
+        // --- Boot ---
+        initAlgorithm();
+        initUI();
+        render();
+
+    </script>
+</body>
+</html>
+
